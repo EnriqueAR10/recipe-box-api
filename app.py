@@ -8,6 +8,7 @@ That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 import sqlite3
 
 from flask import Flask, g, jsonify, request
+from werkzeug.security import generate_password_hash, check_password_hash
 
 DATABASE = "recipes.db"
 
@@ -85,6 +86,92 @@ def create_recipe():
     ).fetchone()
     return jsonify(recipe_to_dict(row)), 201
 
+
+@app.post("/register")
+def register():
+    print("Raw data:", request.data)
+    print("Content-Type:", request.headers.get("Content-Type"))
+
+    data = request.get_json(silent=True)
+
+    if not data:
+        return jsonify({"error": "a JSON body is required"}), 400
+
+    username = data.get("username")
+    email = data.get("email")
+    password = data.get("password")
+
+    if not username or not email or not password:
+        return jsonify({"error": "username, email, and password are required"}), 400
+
+    # Optionally, you could add very simple extra checks here, like stripping whitespace
+    username = username.strip()
+    email = email.strip()
+
+    if not username or not email:
+        return jsonify({"error": "username and email cannot be empty"}), 400
+
+    # Hash the password — never store the raw password
+    password_hash = generate_password_hash(password)
+
+    db = get_db()
+    try:
+        db.execute(
+            "INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)",
+            (username, email, password_hash),
+        )
+        db.commit()
+    except sqlite3.IntegrityError:
+        # This means username or email violated the UNIQUE constraints
+        return jsonify({"error": "username or email already in use"}), 409
+
+    # Successful creation: 201 Created. Do NOT return the password or hash.
+    return (
+        jsonify(
+            {
+                "message": "account created",
+                "username": username,
+                "email": email,
+            }
+        ),
+        201,
+    )
+
+@app.post("/login")
+def login():
+    data = request.get_json(silent=True)
+
+    if not data:
+        return jsonify({"error": "a JSON body is required"}), 400
+
+    username = data.get("username")
+    password = data.get("password")
+
+    if not username or not password:
+        return jsonify({"error": "username and password are required"}), 400
+
+    db = get_db()
+    cursor = db.execute(
+        "SELECT id, username, password_hash FROM users WHERE username = ?",
+        (username.strip(),),
+    )
+    user = cursor.fetchone()
+
+    # user is either a row (e.g. sqlite3.Row) or None
+    # We do NOT tell the client whether it was username or password that failed.
+    if user is None or not check_password_hash(user["password_hash"], password):
+        return jsonify({"error": "invalid credentials"}), 401
+
+    # Success: return a safe identity, no password or hash.
+    return (
+        jsonify(
+            {
+                "id": user["id"],
+                "username": user["username"],
+            }
+        ),
+        200,
+    )
 
 @app.patch("/recipes/<int:recipe_id>")
 def update_recipe(recipe_id):
